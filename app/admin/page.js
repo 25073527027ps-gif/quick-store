@@ -107,7 +107,14 @@ export default function Admin() {
       <h2>डिलीवरी पार्टनर</h2>
       <div className="sec">
         <table>
-          <thead><tr><th>नाम</th><th>मोबाइल</th><th>चालू</th></tr></thead>
+          <thead>
+            <tr>
+              <th>नाम</th>
+              <th>मोबाइल</th>
+              <th>चालू</th>
+              <th>PIN</th>
+            </tr>
+          </thead>
           <tbody>
             {d.partners.map(x => (
               <tr key={x.id}>
@@ -117,6 +124,20 @@ export default function Admin() {
                   <input type="checkbox" checked={x.is_active}
                     onChange={e => act({ action: 'partnerActive', id: x.id, active: e.target.checked })}
                     style={{ width: 'auto' }} />
+                </td>
+                <td>
+                  <button className="btn" onClick={async () => {
+                    const j = await call({
+                      action: 'resetPartnerPin',
+                      id: x.id
+                    });
+
+                    if (j && j.generatedPin) {
+                      setPinNotice(`${x.full_name} का नया PIN: ${j.generatedPin} — पार्टनर को भेज दें।`);
+                    }
+                  }}>
+                    नया PIN बनाएँ
+                  </button>
                 </td>
               </tr>
             ))}
