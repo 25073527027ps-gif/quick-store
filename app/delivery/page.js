@@ -1,3 +1,4 @@
+
 'use client';
 
 import { useState } from 'react';
@@ -10,8 +11,9 @@ export default function DeliveryPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
+  const [otpByOrder, setOtpByOrder] = useState({});
 
-  async function request(action = 'login', id = null) {
+  async function request(action = 'login', id = null, otp = '') {
     setLoading(true);
     setError('');
 
@@ -19,16 +21,19 @@ export default function DeliveryPage() {
       const res = await fetch('/api/delivery', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, pin, action, id }),
+        body: JSON.stringify({ phone, pin, action, id, otp }),
       });
 
       const data = await res.json();
-
       if (!res.ok) throw new Error(data.error || 'कुछ गलत हुआ');
 
       setName(data.name || name);
       setOrders(data.orders || []);
       setLoggedIn(true);
+
+      if (action === 'delivered') {
+        setOtpByOrder(prev => ({ ...prev, [id]: '' }));
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -43,9 +48,11 @@ export default function DeliveryPage() {
           <h1>Quick Store</h1>
           <h2>Delivery Partner Login</h2>
           <input style={styles.input} placeholder="10 digit mobile number"
-            value={phone} onChange={e => setPhone(e.target.value)} />
+            inputMode="numeric" value={phone}
+            onChange={e => setPhone(e.target.value)} />
           <input style={styles.input} placeholder="6 digit PIN" type="password"
-            value={pin} onChange={e => setPin(e.target.value)} />
+            inputMode="numeric" value={pin}
+            onChange={e => setPin(e.target.value)} />
           {error && <p style={styles.error}>{error}</p>}
           <button style={styles.button} disabled={loading}
             onClick={() => request('login')}>
@@ -61,11 +68,14 @@ export default function DeliveryPage() {
       <section style={styles.card}>
         <h1>Quick Store Delivery</h1>
         <h2>Welcome, {name}</h2>
+
         <button style={styles.button} onClick={() => request('login')} disabled={loading}>
           Refresh Orders
         </button>
+
         {error && <p style={styles.error}>{error}</p>}
         {orders.length === 0 && <p>अभी कोई ऑर्डर नहीं है।</p>}
+
         {orders.map(order => (
           <article key={order.id} style={styles.order}>
             <h3>Order #{order.id}</h3>
@@ -75,18 +85,37 @@ export default function DeliveryPage() {
             <p><b>Total:</b> ₹{order.total}</p>
             <p><b>Payment:</b> {order.payment} ({order.payment_status})</p>
             <p><b>Status:</b> {order.status}</p>
+
             {order.status !== 'out for delivery' && (
               <button style={styles.button} disabled={loading}
                 onClick={() => request('out', order.id)}>
                 Out for Delivery
               </button>
             )}
-            <button style={styles.button} disabled={loading}
-              onClick={() => request('delivered', order.id)}>
-              Mark Delivered
-            </button>
+
+            {order.status === 'out for delivery' && (
+              <>
+                <p><b>ग्राहक से 6 अंकों का OTP पूछें:</b></p>
+                <input
+                  style={styles.input}
+                  placeholder="Customer OTP"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otpByOrder[order.id] || ''}
+                  onChange={e => setOtpByOrder(prev => ({
+                    ...prev,
+                    [order.id]: e.target.value.replace(/\D/g, '').slice(0, 6)
+                  }))}
+                />
+                <button style={styles.button} disabled={loading || (otpByOrder[order.id] || '').length !== 6}
+                  onClick={() => request('delivered', order.id, otpByOrder[order.id])}>
+                  {loading ? 'Please wait...' : 'Verify OTP & Mark Delivered'}
+                </button>
+              </>
+            )}
           </article>
         ))}
+
         <button style={styles.logout} onClick={() => setLoggedIn(false)}>
           Logout
         </button>
