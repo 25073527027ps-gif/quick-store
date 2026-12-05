@@ -30,7 +30,7 @@ export default function AccountPage() {
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Request failed');
+      if (!res.ok) throw new Error(data.error || 'OTP request failed');
 
       setRequested(true);
       setMessage('OTP request submitted. Admin will send OTP on WhatsApp.');
@@ -62,8 +62,8 @@ export default function AccountPage() {
 
       if (error) throw error;
 
-      setMessage('Account created successfully.');
-      router.push('/account');
+      setMessage('Account created successfully. Redirecting...');
+      router.replace('/');
       router.refresh();
     } catch (error) {
       setMessage(error.message || 'Something went wrong.');
@@ -84,8 +84,8 @@ export default function AccountPage() {
 
       if (error) throw error;
 
-      setMessage('Login successful.');
-      router.push('/');
+      setMessage('Login successful. Redirecting...');
+      router.replace('/');
       router.refresh();
     } catch (error) {
       setMessage(error.message || 'Login failed.');
@@ -122,12 +122,17 @@ export default function AccountPage() {
       <h2 style={{ textAlign: 'center' }}>Customer Account</h2>
 
       <div style={{ display: 'flex', gap: 10, margin: '22px 0' }}>
-        <button style={{ ...buttonStyle, background: mode === 'login' ? '#15803d' : '#64748b' }}
-          onClick={() => { setMode('login'); setMessage(''); }}>
+        <button
+          style={{ ...buttonStyle, background: mode === 'login' ? '#15803d' : '#64748b' }}
+          onClick={() => { setMode('login'); setMessage(''); }}
+        >
           Login
         </button>
-        <button style={{ ...buttonStyle, background: mode === 'signup' ? '#15803d' : '#64748b' }}
-          onClick={() => { setMode('signup'); setMessage(''); }}>
+
+        <button
+          style={{ ...buttonStyle, background: mode === 'signup' ? '#15803d' : '#64748b' }}
+          onClick={() => { setMode('signup'); setMessage(''); }}
+        >
           Create Account
         </button>
       </div>
@@ -135,11 +140,28 @@ export default function AccountPage() {
       {mode === 'login' ? (
         <>
           <h3>Login with Email & Password</h3>
-          <input style={inputStyle} type="email" placeholder="Email Address"
-            value={email} onChange={e => setEmail(e.target.value)} />
-          <input style={inputStyle} type="password" placeholder="Password"
-            value={password} onChange={e => setPassword(e.target.value)} />
-          <button style={buttonStyle} disabled={loading} onClick={login}>
+
+          <input
+            style={inputStyle}
+            type="email"
+            placeholder="Email Address"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+          />
+
+          <input
+            style={inputStyle}
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+          />
+
+          <button
+            style={buttonStyle}
+            disabled={loading || !email.trim() || !password}
+            onClick={login}
+          >
             {loading ? 'Please wait...' : 'Login'}
           </button>
         </>
@@ -147,33 +169,66 @@ export default function AccountPage() {
         <>
           <h3>First-time WhatsApp Verification</h3>
 
-          <input style={inputStyle} placeholder="Full Name"
-            value={name} onChange={e => setName(e.target.value)} />
+          <input
+            style={inputStyle}
+            placeholder="Full Name"
+            value={name}
+            onChange={e => setName(e.target.value)}
+          />
 
-          <input style={inputStyle} type="tel" placeholder="10-digit WhatsApp Number"
-            value={phone} onChange={e => setPhone(e.target.value)} />
+          <input
+            style={inputStyle}
+            type="tel"
+            placeholder="10-digit WhatsApp Number"
+            value={phone}
+            onChange={e => setPhone(e.target.value)}
+          />
 
           {!requested ? (
-            <button style={buttonStyle} disabled={loading || !name.trim() || phone.replace(/\D/g, '').length < 10}
-              onClick={requestOtp}>
+            <button
+              style={buttonStyle}
+              disabled={loading || !name.trim() || phone.replace(/\D/g, '').length !== 10}
+              onClick={requestOtp}
+            >
               {loading ? 'Submitting...' : 'Request WhatsApp OTP'}
             </button>
           ) : (
             <>
-              <p>Admin will send your OTP on WhatsApp. Enter it below after receiving it.</p>
-              <input style={inputStyle} inputMode="numeric" maxLength={6}
-                placeholder="6-digit WhatsApp OTP" value={otp}
-                onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+              <p>
+                Admin will send your OTP on WhatsApp.
+                Enter it below after receiving it.
+              </p>
 
-              <input style={inputStyle} type="email" placeholder="Create Email Address"
-                value={email} onChange={e => setEmail(e.target.value)} />
+              <input
+                style={inputStyle}
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="6-digit WhatsApp OTP"
+                value={otp}
+                onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
 
-              <input style={inputStyle} type="password" placeholder="Create Password (minimum 6 characters)"
-                value={password} onChange={e => setPassword(e.target.value)} />
+              <input
+                style={inputStyle}
+                type="email"
+                placeholder="Create Email Address"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+              />
 
-              <button style={buttonStyle}
-                disabled={loading || otp.length !== 6 || !email || password.length < 6}
-                onClick={createAccount}>
+              <input
+                style={inputStyle}
+                type="password"
+                placeholder="Create Password (minimum 8 characters)"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+              />
+
+              <button
+                style={buttonStyle}
+                disabled={loading || otp.length !== 6 || !email.trim() || password.length < 8}
+                onClick={createAccount}
+              >
                 {loading ? 'Creating Account...' : 'Verify OTP & Create Account'}
               </button>
             </>
