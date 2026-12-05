@@ -1,43 +1,44 @@
-import { NextResponse } from 'next/server';
-import { db } from '@/lib/supabase';
-import { hashPin } from '@/lib/pin';
-export const dynamic = 'force-dynamic';
-const ok = (req) => process.env.ADMIN_PASSWORD && req.headers.get('x-admin-key') === process.env.ADMIN_PASSWORD;
-const no = () => NextResponse.json({ error: 'गलत पासवर्ड' }, { status: 401 });
-const bad = (m) => NextResponse.json({ error: m }, { status: 400 });
-export async function GET(req) {
-  if (!ok(req)) return no();
-  const s = db();
-  const [o, p, d] = await Promise.all([
-    s.from('orders').select('*').order('id', { ascending: false }).limit(100),
-    s.from('products').select('*').order('id'),
-    s.from('delivery_partners').select('id,full_name,phone,is_active').order('created_at')]);
-  return NextResponse.json({ orders: o.data || [], products: p.data || [], partners: d.data || [] });
-}
-export async function POST(req) {
-  if (!ok(req)) return no();
-  const b = await req.json(), s = db();
-  let r;
-  if (b.action === 'status') r = await s.from('orders').update({ status: b.status }).eq('id', b.id);
-  else if (b.action === 'update') r = await s.from('products').update(b.fields).eq('id', b.id);
-  else if (b.action === 'add') r = await s.from('products').insert(b.product);
-  else if (b.action === 'delete') r = await s.from('products').delete().eq('id', b.id);
-  else if (b.action === 'addPartner') {
-    const phone = String(b.phone || '').trim(), pin = String(b.pin || '');
-    if (!b.name?.trim()) return bad('पार्टनर का नाम भरें।');
-    if (!/^[6-9]\d{9}$/.test(phone)) return bad('सही 10 अंकों का मोबाइल नंबर डालें।');
-    if (!/^\d{6}$/.test(pin)) return bad('PIN ठीक 6 अंकों का होना चाहिए।');
-    const ex = await s.from('delivery_partners').select('id').eq('phone', phone).maybeSingle();
-    if (ex.data) return bad('यह नंबर पहले से जुड़ा है।');
-    r = await s.from('delivery_partners').insert({ full_name: b.name.trim(), phone, pin_hash: hashPin(pin) });
+'use client';
+import { useState } from 'react';
+const ST = ['new', 'confirmed', 'out for delivery', 'delivered', 'cancelled'];
+export default function Admin() {
+  const [key, setKey] = useState(''), [d, setD] = useState(null), [err, setErr] = useState(''), [np, setNp] = useState({ name: '', unit: '', price: '', category: '', emoji: '🛒' }), [pp, setPp] = useState({ name: '', phone: '', pin: '' });
+  const call = async (body) => {
+    const r = await fetch('/api/admin', body ? { method: 'POST', headers: { 'x-admin-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { headers: { 'x-admin-key': key } });
+    const j = await r.json(); if (!r.ok) { setErr(j.error); return false; } setErr(''); return j;
+  };
+  const load = async () => { const j = await call(); if (j) setD(j); };
+  const act = async (b) => { if (await call(b)) load(); };
+  const upload = async (id, f) => {
+    if (!f) return;
+    const fd = new FormData(); fd.append('file', f); fd.append('id', id);
+    const r = await fetch('/api/upload', { method: 'POST', headers: { 'x-admin-key': key }, body: fd });
+    const j = await r.json(); if (!r.ok) setErr(j.error); else load();
+  };
+  if (!d) return <div className="wrap adm"><h2>Admin</h2><input type="password" placeholder="पासवर्ड" value={key} onChange={e => setKey(e.target.value)} style={{ maxWidth: 300 }} /> <button className="btn" onClick={load}>खोलें</button><p className="err">{err}</p></div>;
+  const locked = (s) => ['pending_payment', 'cancelled', 'delivered'].includes(s);
+  return (<div className="wrap adm"><h2>ऑर्डर</h2><p className="err">{err}</p>
+    <div className="sec"><table><thead><tr><th>#</th><th>ग्राहक</th><th>सामान</th><th>कुल / पेमेंट</th><th>डिलीवरी पार्टनर</th><th>स्टेटस</th></tr></thead><tbody>
+      {d.orders.map(o => <tr key={o.id}><td>{o.id}</td><td>{o.name}<br />{o.phone}<br />{o.address}, {o.pincode}</td>
+        <td>{o.items.map(i => `${i.name} × ${i.qty}`).join(', ')}</td><td>₹{o.total}<br />{o.payment} · {o.payment_status}</td>
+        <td><select value={o.partner_id || ''} disabled={locked(o.status)} onChange={e => act({ action: 'assign', id: o.id, partner_id: e.target.value || null })}><option value="">—</option>{d.partners.filter(x => x.is_active || x.id === o.partner_id).map(x => <option key={x.id} value={x.id}>{x.full_name}</option>)}</select></td>
+        <td><select value={o.status} onChange={e => act({ action: 'status', id: o.id, status: e.target.value })}>{[...new Set([...ST, o.status])].map(s => <option key={s}>{s}</option>)}</select></td></tr>)}</tbody></table></div>
+    <h2>डिलीवरी पार्टनर</h2><div className="sec"><table><thead><tr><th>नाम</th><th>मोबाइल</th><th>चालू</th></tr></thead><tbody>
+      {d.partners.map(x => <tr key={x.id}><td>{x.full_name}</td><td>{x.phone}</td>
+        <td><input type="checkbox" checked={x.is_active} onChange={e => act({ action: 'partnerActive', id: x.id, active: e.target.checked })} style={{ width: 'auto' }} /></td></tr>)}</tbody></table>
+      <h3>नया पार्टनर</h3><div style={{ display: 'grid', gap: 8, maxWidth: 400 }}>
+        <input placeholder="नाम" value={pp.name} onChange={e => setPp({ ...pp, name: e.target.value })} />
+        <input placeholder="मोबाइल (10 अंक)" inputMode="numeric" maxLength={10} value={pp.phone} onChange={e => setPp({ ...pp, phone: e.target.value })} />
+        <input placeholder="PIN (6 अंक)" inputMode="numeric" maxLength={6} value={pp.pin} onChange={e => setPp({ ...pp, pin: e.target.value })} />
+        <button className="btn" onClick={async () => { if (await call({ action: 'addPartner', name: pp.name, phone: pp.phone, pin: pp.pin })) { setPp({ name: '', phone: '', pin: '' }); load(); } }}>पार्टनर जोड़ें</button></div></div>
+    <h2>प्रोडक्ट</h2><div className="sec"><table><thead><tr><th>फ़ोटो</th><th>नाम</th><th>कीमत ₹</th><th>स्टॉक</th><th></th></tr></thead><tbody>
+      {d.products.map(p => <tr key={p.id}>
+        <td>{p.image_url ? <img src={p.image_url} width="40" height="40" style={{ objectFit: 'cover', borderRadius: 6 }} alt="" /> : p.emoji}<br /><input type="file" accept="image/*" style={{ width: 110 }} onChange={e => upload(p.id, e.target.files[0])} /></td>
+        <td>{p.name}</td>
+        <td><input defaultValue={p.price} style={{ width: 80 }} onBlur={e => +e.target.value !== p.price && act({ action: 'update', id: p.id, fields: { price: +e.target.value } })} /></td>
+        <td><input type="checkbox" checked={p.in_stock} onChange={e => act({ action: 'update', id: p.id, fields: { in_stock: e.target.checked } })} style={{ width: 'auto' }} /></td>
+        <td><button onClick={() => confirm('हटाएँ?') && act({ action: 'delete', id: p.id })}>हटाएँ</button></td></tr>)}</tbody></table></div>
+    <h3>नया प्रोडक्ट</h3><div className="sec" style={{ display: 'grid', gap: 8, maxWidth: 400 }}>
+      {['name', 'unit', 'price', 'category', 'emoji'].map(k => <input key={k} placeholder={k} value={np[k]} onChange={e => setNp({ ...np, [k]: e.target.value })} />)}
+      <button className="btn" onClick={async () => { if (await call({ action: 'add', product: { ...np, price: +np.price } })) { setNp({ name: '', unit: '', price: '', category: '', emoji: '🛒' }); load(); } }}>जोड़ें</button></div></div>);
   }
-  else if (b.action === 'partnerActive') r = await s.from('delivery_partners').update({ is_active: !!b.active }).eq('id', b.id);
-  else if (b.action === 'assign') {
-    const f = b.partner_id ? { partner_id: b.partner_id, assigned_at: new Date().toISOString() } : { partner_id: null, assigned_at: null };
-    r = await s.from('orders').update(f).eq('id', b.id);
-    if (!r.error && b.partner_id) await s.from('orders').update({ status: 'confirmed' }).eq('id', b.id).eq('status', 'new');
-  }
-  else return NextResponse.json({ error: 'bad action' }, { status: 400 });
-  if (r.error) return NextResponse.json({ error: r.error.message }, { status: 500 });
-  return NextResponse.json({ ok: true });
-}
