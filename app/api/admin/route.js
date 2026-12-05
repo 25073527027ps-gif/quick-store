@@ -1,152 +1,89 @@
 
 import { NextResponse } from 'next/server';
-import { db } from '@/lib/supabase';
-import { hashPin } from '@/lib/pin';
+import { randomInt } from 'crypto';
+import { db, inArea, FREE_ABOVE, SHIPPING } from '@/lib/supabase';
 
-export const dynamic = 'force-dynamic';
-
-const fail = (message, status = 400) =>
-  NextResponse.json({ error: message }, { status });
-
-function authorized(req) {
-  const password = process.env.ADMIN_PASSWORD;
-  return Boolean(password && req.headers.get('x-admin-key') === password);
-}
-
-export async function GET(req) {
-  if (!authorized(req)) return fail('गलत पासवर्ड', 401);
-
-  try {
-    const supa = db();
-
-    const [orders, partners, products] = await Promise.all([
-      supa.from('orders').select('*').order('created_at', { ascending: false }),
-      supa.from('delivery_partners')
-        .select('id,full_name,phone,is_active')
-        .order('created_at', { ascending: false }),
-      supa.from('products').select('*').order('id', { ascending: false })
-    ]);
-
-    const error = orders.error || partners.error || products.error;
-    if (error) throw error;
-
-    return NextResponse.json({
-      orders: orders.data || [],
-      partners: partners.data || [],
-      products: products.data || []
-    });
-  } catch (error) {
-    return fail(error.message || 'डेटा लोड नहीं हुआ', 500);
-  }
-}
+const bad = (m, s = 400) => NextResponse.json({ error: m }, { status: s });
 
 export async function POST(req) {
-  if (!authorized(req)) return fail('गलत पासवर्ड', 401);
+  const { name, phone, address, pincode, items, payment } = await req.json();
+  const online = payment === 'ONLINE';
 
-  try {
-    const body = await req.json();
-    const supa = db();
-    let result;
+  if (!name?.trim() || !address?.trim()) return bad('नाम और पता भरें।');
+  if (!/^[6-9]\d{9}$/.test(phone || '')) return bad('सही मोबाइल नंबर डालें।');
+  if (!/^\d{6}$/.test(pincode || '') || !inArea(pincode)) return bad('डिलीवरी पिनकोड सही नहीं है।');
+  if (!Array.isArray(items) || !items.length) return bad('कार्ट खाली है।');
 
-    if (body.action === 'addPartner') {
-      const name = String(body.name || '').trim();
-      const phone = String(body.phone || '').trim();
-      const pin = String(body.pin || '').trim();
-
-      if (!name || !/^[6-9]\d{9}$/.test(phone) || !/^\d{6}$/.test(pin)) {
-        return fail('नाम, सही 10 अंकों का मोबाइल और 6 अंकों का PIN भरें।');
-      }
-
-      result = await supa.from('delivery_partners').insert({
-        full_name: name,
-        phone,
-        pin_hash: hashPin(pin),
-        is_active: true
-      });
-
-    } else if (body.action === 'partnerActive') {
-      result = await supa.from('delivery_partners')
-        .update({ is_active: Boolean(body.active) })
-        .eq('id', body.id);
-
-    } else if (body.action === 'assign') {
-      result = await supa.from('orders')
-        .update({
-          partner_id: body.partner_id || null,
-          assigned_at: body.partner_id ? new Date().toISOString() : null
-        })
-        .eq('id', body.id);
-
-    } else if (body.action === 'status') {
-      const allowed = [
-        'new', 'confirmed', 'out for delivery',
-        'delivered', 'cancelled', 'pending_payment'
-      ];
-
-      if (!allowed.includes(body.status)) return fail('यह स्टेटस मान्य नहीं है।');
-
-      const fields = { status: body.status };
-      if (body.status === 'delivered') {
-        fields.delivered_at = new Date().toISOString();
-      }
-
-      result = await supa.from('orders')
-        .update(fields)
-        .eq('id', body.id);
-
-    } else if (body.action === 'add') {
-      const p = body.product || {};
-
-      if (!String(p.name || '').trim() || !(Number(p.price) >= 0)) {
-        return fail('प्रोडक्ट का नाम और सही कीमत भरें।');
-      }
-
-      result = await supa.from('products').insert({
-        name: String(p.name).trim(),
-        unit: p.unit || null,
-        price: Number(p.price),
-        category: p.category || null,
-        emoji: p.emoji || '🛒',
-        in_stock: true
-      });
-
-    } else if (body.action === 'update') {
-      const fields = {};
-
-      if (body.fields && Object.hasOwn(body.fields, 'price')) {
-        const price = Number(body.fields.price);
-        if (!Number.isFinite(price) || price < 0) {
-          return fail('कीमत सही नहीं है।');
-        }
-        fields.price = price;
-      }
-
-      if (body.fields && Object.hasOwn(body.fields, 'in_stock')) {
-        fields.in_stock = Boolean(body.fields.in_stock);
-      }
-
-      if (!Object.keys(fields).length) {
-        return fail('बदलने के लिए डेटा नहीं मिला।');
-      }
-
-      result = await supa.from('products')
-        .update(fields)
-        .eq('id', body.id);
-
-    } else if (body.action === 'delete') {
-      result = await supa.from('products')
-        .delete()
-        .eq('id', body.id);
-
-    } else {
-      return fail('यह Admin action उपलब्ध नहीं है।');
-    }
-
-    if (result?.error) throw result.error;
-
-    return NextResponse.json({ success: true });
-
-  } catch (error) {
-    return fail(error.message || 'काम पूरा नहीं हुआ', 500);
+  if (online && !(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)) {
+    return bad('ऑनलाइन पेमेंट अभी चालू नहीं है। COD चुनें।');
   }
+
+  const supa = db();
+  const { data: prods } = await supa.from('products')
+    .select('*').in('id', items.map(i => i.id)).eq('in_stock', true);
+
+  const lines = [];
+  for (const i of items) {
+    const p = prods?.find(x => x.id === i.id);
+    const q = Math.floor(i.qty);
+    if (!p || !(q > 0 && q <= 50)) return bad('कार्ट दोबारा देखें।');
+    lines.push({ id: p.id, name: p.name, price: p.price, qty: q });
+  }
+
+  const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);
+  const delivery = subtotal >= FREE_ABOVE ? 0 : SHIPPING;
+  const total = subtotal + delivery;
+  const deliveryOtp = String(randomInt(100000, 1000000));
+
+  const { data: order, error } = await supa.from('orders').insert({
+    name: name.trim(), phone, address: address.trim(), pincode,
+    items: lines, subtotal, delivery, total,
+    payment: online ? 'ONLINE' : 'COD',
+    payment_status: online ? 'pending' : 'cod',
+    delivery_otp: deliveryOtp,
+    delivery_otp_verified: false,
+    status: online ? 'pending_payment' : 'new'
+  }).select('id,total').single();
+
+  if (error) return bad('ऑर्डर सेव नहीं हुआ।', 500);
+  if (!online) return NextResponse.json(order);
+
+  const auth = Buffer.from(
+    \`\${process.env.RAZORPAY_KEY_ID}:\${process.env.RAZORPAY_KEY_SECRET}\`
+  ).toString('base64');
+
+  const r = await fetch('https://api.razorpay.com/v1/orders', {
+    method: 'POST',
+    headers: {
+      Authorization: \`Basic \${auth}\`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      amount: total * 100,
+      currency: 'INR',
+      receipt: \`qs_\${order.id}\`
+    })
+  });
+
+  const rz = await r.json();
+
+  if (!r.ok || !rz.id) {
+    await supa.from('orders').update({
+      status: 'cancelled',
+      payment_status: 'failed'
+    }).eq('id', order.id);
+    return bad('पेमेंट शुरू नहीं हो पाया।', 502);
+  }
+
+  await supa.from('orders').update({
+    razorpay_order_id: rz.id
+  }).eq('id', order.id);
+
+  return NextResponse.json({
+    id: order.id,
+    total,
+    rzp_order_id: rz.id,
+    amount: total * 100,
+    key_id: process.env.RAZORPAY_KEY_ID
+  });
 }
