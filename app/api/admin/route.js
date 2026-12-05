@@ -1,44 +1,152 @@
-'use client';
-import { useState } from 'react';
-const ST = ['new', 'confirmed', 'out for delivery', 'delivered', 'cancelled'];
-export default function Admin() {
-  const [key, setKey] = useState(''), [d, setD] = useState(null), [err, setErr] = useState(''), [np, setNp] = useState({ name: '', unit: '', price: '', category: '', emoji: '🛒' }), [pp, setPp] = useState({ name: '', phone: '', pin: '' });
-  const call = async (body) => {
-    const r = await fetch('/api/admin', body ? { method: 'POST', headers: { 'x-admin-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { headers: { 'x-admin-key': key } });
-    const j = await r.json(); if (!r.ok) { setErr(j.error); return false; } setErr(''); return j;
-  };
-  const load = async () => { const j = await call(); if (j) setD(j); };
-  const act = async (b) => { if (await call(b)) load(); };
-  const upload = async (id, f) => {
-    if (!f) return;
-    const fd = new FormData(); fd.append('file', f); fd.append('id', id);
-    const r = await fetch('/api/upload', { method: 'POST', headers: { 'x-admin-key': key }, body: fd });
-    const j = await r.json(); if (!r.ok) setErr(j.error); else load();
-  };
-  if (!d) return <div className="wrap adm"><h2>Admin</h2><input type="password" placeholder="पासवर्ड" value={key} onChange={e => setKey(e.target.value)} style={{ maxWidth: 300 }} /> <button className="btn" onClick={load}>खोलें</button><p className="err">{err}</p></div>;
-  const locked = (s) => ['pending_payment', 'cancelled', 'delivered'].includes(s);
-  return (<div className="wrap adm"><h2>ऑर्डर</h2><p className="err">{err}</p>
-    <div className="sec"><table><thead><tr><th>#</th><th>ग्राहक</th><th>सामान</th><th>कुल / पेमेंट</th><th>डिलीवरी पार्टनर</th><th>स्टेटस</th></tr></thead><tbody>
-      {d.orders.map(o => <tr key={o.id}><td>{o.id}</td><td>{o.name}<br />{o.phone}<br />{o.address}, {o.pincode}</td>
-        <td>{o.items.map(i => `${i.name} × ${i.qty}`).join(', ')}</td><td>₹{o.total}<br />{o.payment} · {o.payment_status}</td>
-        <td><select value={o.partner_id || ''} disabled={locked(o.status)} onChange={e => act({ action: 'assign', id: o.id, partner_id: e.target.value || null })}><option value="">—</option>{d.partners.filter(x => x.is_active || x.id === o.partner_id).map(x => <option key={x.id} value={x.id}>{x.full_name}</option>)}</select></td>
-        <td><select value={o.status} onChange={e => act({ action: 'status', id: o.id, status: e.target.value })}>{[...new Set([...ST, o.status])].map(s => <option key={s}>{s}</option>)}</select></td></tr>)}</tbody></table></div>
-    <h2>डिलीवरी पार्टनर</h2><div className="sec"><table><thead><tr><th>नाम</th><th>मोबाइल</th><th>चालू</th></tr></thead><tbody>
-      {d.partners.map(x => <tr key={x.id}><td>{x.full_name}</td><td>{x.phone}</td>
-        <td><input type="checkbox" checked={x.is_active} onChange={e => act({ action: 'partnerActive', id: x.id, active: e.target.checked })} style={{ width: 'auto' }} /></td></tr>)}</tbody></table>
-      <h3>नया पार्टनर</h3><div style={{ display: 'grid', gap: 8, maxWidth: 400 }}>
-        <input placeholder="नाम" value={pp.name} onChange={e => setPp({ ...pp, name: e.target.value })} />
-        <input placeholder="मोबाइल (10 अंक)" inputMode="numeric" maxLength={10} value={pp.phone} onChange={e => setPp({ ...pp, phone: e.target.value })} />
-        <input placeholder="PIN (6 अंक)" inputMode="numeric" maxLength={6} value={pp.pin} onChange={e => setPp({ ...pp, pin: e.target.value })} />
-        <button className="btn" onClick={async () => { if (await call({ action: 'addPartner', name: pp.name, phone: pp.phone, pin: pp.pin })) { setPp({ name: '', phone: '', pin: '' }); load(); } }}>पार्टनर जोड़ें</button></div></div>
-    <h2>प्रोडक्ट</h2><div className="sec"><table><thead><tr><th>फ़ोटो</th><th>नाम</th><th>कीमत ₹</th><th>स्टॉक</th><th></th></tr></thead><tbody>
-      {d.products.map(p => <tr key={p.id}>
-        <td>{p.image_url ? <img src={p.image_url} width="40" height="40" style={{ objectFit: 'cover', borderRadius: 6 }} alt="" /> : p.emoji}<br /><input type="file" accept="image/*" style={{ width: 110 }} onChange={e => upload(p.id, e.target.files[0])} /></td>
-        <td>{p.name}</td>
-        <td><input defaultValue={p.price} style={{ width: 80 }} onBlur={e => +e.target.value !== p.price && act({ action: 'update', id: p.id, fields: { price: +e.target.value } })} /></td>
-        <td><input type="checkbox" checked={p.in_stock} onChange={e => act({ action: 'update', id: p.id, fields: { in_stock: e.target.checked } })} style={{ width: 'auto' }} /></td>
-        <td><button onClick={() => confirm('हटाएँ?') && act({ action: 'delete', id: p.id })}>हटाएँ</button></td></tr>)}</tbody></table></div>
-    <h3>नया प्रोडक्ट</h3><div className="sec" style={{ display: 'grid', gap: 8, maxWidth: 400 }}>
-      {['name', 'unit', 'price', 'category', 'emoji'].map(k => <input key={k} placeholder={k} value={np[k]} onChange={e => setNp({ ...np, [k]: e.target.value })} />)}
-      <button className="btn" onClick={async () => { if (await call({ action: 'add', product: { ...np, price: +np.price } })) { setNp({ name: '', unit: '', price: '', category: '', emoji: '🛒' }); load(); } }}>जोड़ें</button></div></div>);
+
+import { NextResponse } from 'next/server';
+import { db } from '@/lib/supabase';
+import { hashPin } from '@/lib/pin';
+
+export const dynamic = 'force-dynamic';
+
+const fail = (message, status = 400) =>
+  NextResponse.json({ error: message }, { status });
+
+function authorized(req) {
+  const password = process.env.ADMIN_PASSWORD;
+  return Boolean(password && req.headers.get('x-admin-key') === password);
+}
+
+export async function GET(req) {
+  if (!authorized(req)) return fail('गलत पासवर्ड', 401);
+
+  try {
+    const supa = db();
+
+    const [orders, partners, products] = await Promise.all([
+      supa.from('orders').select('*').order('created_at', { ascending: false }),
+      supa.from('delivery_partners')
+        .select('id,full_name,phone,is_active')
+        .order('created_at', { ascending: false }),
+      supa.from('products').select('*').order('id', { ascending: false })
+    ]);
+
+    const error = orders.error || partners.error || products.error;
+    if (error) throw error;
+
+    return NextResponse.json({
+      orders: orders.data || [],
+      partners: partners.data || [],
+      products: products.data || []
+    });
+  } catch (error) {
+    return fail(error.message || 'डेटा लोड नहीं हुआ', 500);
   }
+}
+
+export async function POST(req) {
+  if (!authorized(req)) return fail('गलत पासवर्ड', 401);
+
+  try {
+    const body = await req.json();
+    const supa = db();
+    let result;
+
+    if (body.action === 'addPartner') {
+      const name = String(body.name || '').trim();
+      const phone = String(body.phone || '').trim();
+      const pin = String(body.pin || '').trim();
+
+      if (!name || !/^[6-9]\d{9}$/.test(phone) || !/^\d{6}$/.test(pin)) {
+        return fail('नाम, सही 10 अंकों का मोबाइल और 6 अंकों का PIN भरें।');
+      }
+
+      result = await supa.from('delivery_partners').insert({
+        full_name: name,
+        phone,
+        pin_hash: hashPin(pin),
+        is_active: true
+      });
+
+    } else if (body.action === 'partnerActive') {
+      result = await supa.from('delivery_partners')
+        .update({ is_active: Boolean(body.active) })
+        .eq('id', body.id);
+
+    } else if (body.action === 'assign') {
+      result = await supa.from('orders')
+        .update({
+          partner_id: body.partner_id || null,
+          assigned_at: body.partner_id ? new Date().toISOString() : null
+        })
+        .eq('id', body.id);
+
+    } else if (body.action === 'status') {
+      const allowed = [
+        'new', 'confirmed', 'out for delivery',
+        'delivered', 'cancelled', 'pending_payment'
+      ];
+
+      if (!allowed.includes(body.status)) return fail('यह स्टेटस मान्य नहीं है।');
+
+      const fields = { status: body.status };
+      if (body.status === 'delivered') {
+        fields.delivered_at = new Date().toISOString();
+      }
+
+      result = await supa.from('orders')
+        .update(fields)
+        .eq('id', body.id);
+
+    } else if (body.action === 'add') {
+      const p = body.product || {};
+
+      if (!String(p.name || '').trim() || !(Number(p.price) >= 0)) {
+        return fail('प्रोडक्ट का नाम और सही कीमत भरें।');
+      }
+
+      result = await supa.from('products').insert({
+        name: String(p.name).trim(),
+        unit: p.unit || null,
+        price: Number(p.price),
+        category: p.category || null,
+        emoji: p.emoji || '🛒',
+        in_stock: true
+      });
+
+    } else if (body.action === 'update') {
+      const fields = {};
+
+      if (body.fields && Object.hasOwn(body.fields, 'price')) {
+        const price = Number(body.fields.price);
+        if (!Number.isFinite(price) || price < 0) {
+          return fail('कीमत सही नहीं है।');
+        }
+        fields.price = price;
+      }
+
+      if (body.fields && Object.hasOwn(body.fields, 'in_stock')) {
+        fields.in_stock = Boolean(body.fields.in_stock);
+      }
+
+      if (!Object.keys(fields).length) {
+        return fail('बदलने के लिए डेटा नहीं मिला।');
+      }
+
+      result = await supa.from('products')
+        .update(fields)
+        .eq('id', body.id);
+
+    } else if (body.action === 'delete') {
+      result = await supa.from('products')
+        .delete()
+        .eq('id', body.id);
+
+    } else {
+      return fail('यह Admin action उपलब्ध नहीं है।');
+    }
+
+    if (result?.error) throw result.error;
+
+    return NextResponse.json({ success: true });
+
+  } catch (error) {
+    return fail(error.message || 'काम पूरा नहीं हुआ', 500);
+  }
+}
