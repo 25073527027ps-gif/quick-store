@@ -2,29 +2,55 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { supabaseBrowser } from '../lib/supabase-browser';
 
 const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
-
 const categoryIcons = ['🛍️','🥬','🍎','🥛','🍪','🧴','🍞','🧹'];
 
 export default function Store() {
+  const router = useRouter();
+
   const [prods, setProds] = useState([]);
   const [cat, setCat] = useState('सभी');
   const [q, setQ] = useState('');
   const [cart, setCart] = useState({});
+  const [cartReady, setCartReady] = useState(false);
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({name:'',phone:'',pincode:'',address:''});
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
   const [pay, setPay] = useState('COD');
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
   useEffect(() => {
     fetch('/api/products')
       .then(r => r.json())
       .then(d => Array.isArray(d) && setProds(d))
       .catch(() => setErr('प्रोडक्ट लोड नहीं हो पाए।'));
+
+    try {
+      const savedCart = localStorage.getItem('quickstore_cart');
+      if (savedCart) setCart(JSON.parse(savedCart));
+    } catch {}
+
+    setCartReady(true);
+
+    supabaseBrowser.auth.getSession()
+      .then(({ data }) => {
+        setSession(data?.session || null);
+        setAuthLoading(false);
+      })
+      .catch(() => setAuthLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (cartReady) {
+      localStorage.setItem('quickstore_cart', JSON.stringify(cart));
+    }
+  }, [cart, cartReady]);
 
   const cats = useMemo(
     () => ['सभी', ...new Set(prods.map(p => p.category).filter(Boolean))],
@@ -60,6 +86,7 @@ export default function Store() {
 
   async function loadRzp() {
     if (window.Razorpay) return;
+
     await new Promise((resolve,reject) => {
       const script = document.createElement('script');
       script.src = 'https://checkout.razorpay.com/v1/checkout.js';
@@ -71,12 +98,22 @@ export default function Store() {
 
   async function placeOrder() {
     setErr('');
+
+    if (!session?.access_token) {
+      setErr('Order करने से पहले Login या नया Account बनाएँ।');
+      router.push('/account?next=checkout');
+      return;
+    }
+
     setBusy(true);
 
     try {
       const response = await fetch('/api/orders',{
         method:'POST',
-        headers:{'Content-Type':'application/json'},
+        headers:{
+          'Content-Type':'application/json',
+          'Authorization':`Bearer ${session.access_token}`
+        },
         body:JSON.stringify({
           ...f,
           payment:pay,
@@ -90,6 +127,7 @@ export default function Store() {
       if (pay === 'COD') {
         setDone({...data,pay});
         setCart({});
+        localStorage.removeItem('quickstore_cart');
         setBusy(false);
         return;
       }
@@ -110,14 +148,18 @@ export default function Store() {
             headers:{'Content-Type':'application/json'},
             body:JSON.stringify({order_id:data.id,...result})
           });
+
           const verified = await verify.json();
           setBusy(false);
+
           if (!verify.ok) {
             setErr(verified.error || 'पेमेंट verify नहीं हुआ।');
             return;
           }
+
           setDone({...verified,pay});
           setCart({});
+          localStorage.removeItem('quickstore_cart');
         },
         modal:{ondismiss:() => {
           setBusy(false);
@@ -131,6 +173,12 @@ export default function Store() {
     }
   }
 
+  async function logout() {
+    await supabaseBrowser.auth.signOut();
+    setSession(null);
+    router.refresh();
+  }
+
   return (
     <>
       <header className="qs-header">
@@ -138,10 +186,12 @@ export default function Store() {
           <span className="qs-brand-icon">Q</span>
           <span>Quick<span className="qs-green">Store</span></span>
         </div>
+
         <div className="qs-location">
           <span>📍</span>
           <div><small>डिलीवरी लोकेशन</small><b>आपका पता</b></div>
         </div>
+
         <div className="qs-search">
           <span>⌕</span>
           <input
@@ -150,6 +200,19 @@ export default function Store() {
             onChange={e => setQ(e.target.value)}
           />
         </div>
+
+        {authLoading ? (
+          <span>...</span>
+        ) : session ? (
+          <button className="qs-cart-top" onClick={logout}>
+            <span>Logout</span>
+          </button>
+        ) : (
+          <button className="qs-cart-top" onClick={() => router.push('/account')}>
+            <span>Login / Signup</span>
+          </button>
+        )}
+
         <button className="qs-cart-top" onClick={() => setOpen(true)}>
           🛒 <span>कार्ट</span> <b>{count}</b>
         </button>
@@ -178,6 +241,7 @@ export default function Store() {
           <div className="qs-section-heading">
             <div><small>अपनी पसंद चुनें</small><h2>श्रेणियाँ</h2></div>
           </div>
+
           <div className="qs-categories">
             {cats.map((c,i) => (
               <button
@@ -196,13 +260,20 @@ export default function Store() {
         </section>
 
         <section className="qs-offer">
-          <div><small>खास ऑफर</small><h2>₹499 से ऊपर डिलीवरी फ्री!</h2><p>अपनी पसंद का सामान कार्ट में जोड़ें।</p></div>
+          <div>
+            <small>खास ऑफर</small>
+            <h2>₹499 से ऊपर डिलीवरी फ्री!</h2>
+            <p>अपनी पसंद का सामान कार्ट में जोड़ें।</p>
+          </div>
           <span>🎁</span>
         </section>
 
         <section className="qs-section" id="products">
           <div className="qs-section-heading">
-            <div><small>आपके लिए चुने गए</small><h2>{cat === 'सभी' ? 'सभी प्रोडक्ट' : cat}</h2></div>
+            <div>
+              <small>आपके लिए चुने गए</small>
+              <h2>{cat === 'सभी' ? 'सभी प्रोडक्ट' : cat}</h2>
+            </div>
             <span>{filtered.length} सामान</span>
           </div>
 
@@ -216,11 +287,14 @@ export default function Store() {
                       : <span>{p.emoji || '🛒'}</span>}
                     {p.in_stock && <small>उपलब्ध</small>}
                   </div>
+
                   <div className="qs-product-info">
                     <h3>{p.name}</h3>
                     <p>{p.unit || '1 पैक'}</p>
+
                     <div className="qs-product-bottom">
                       <b>{inr(p.price)}</b>
+
                       {cart[p.id] ? (
                         <div className="qs-quantity">
                           <button onClick={() => change(p.id,-1)}>−</button>
@@ -246,13 +320,17 @@ export default function Store() {
               <span>🔎</span>
               <h3>सामान नहीं मिला</h3>
               <p>दूसरा नाम खोजकर देखें।</p>
-              <button onClick={() => {setQ('');setCat('सभी');}}>सभी प्रोडक्ट देखें</button>
+              <button onClick={() => {setQ('');setCat('सभी');}}>
+                सभी प्रोडक्ट देखें
+              </button>
             </div>
           )}
         </section>
 
         <footer className="qs-footer">
-          <div className="qs-brand"><span className="qs-brand-icon">Q</span> QuickStore</div>
+          <div className="qs-brand">
+            <span className="qs-brand-icon">Q</span> QuickStore
+          </div>
           <p>आपकी रोज़मर्रा की खरीदारी का आसान साथी।</p>
           <small>© Quick Store</small>
         </footer>
@@ -260,7 +338,8 @@ export default function Store() {
 
       {count > 0 && !open && (
         <button className="qs-mobile-cart" onClick={() => setOpen(true)}>
-          <span>🛒 {count} सामान</span><b>कार्ट देखें · {inr(total)} →</b>
+          <span>🛒 {count} सामान</span>
+          <b>कार्ट देखें · {inr(total)} →</b>
         </button>
       )}
 
@@ -268,7 +347,10 @@ export default function Store() {
         <div className="qs-overlay" onClick={() => setOpen(false)}>
           <aside className="qs-drawer" onClick={e => e.stopPropagation()}>
             <div className="qs-drawer-head">
-              <div><small>आपकी खरीदारी</small><h2>मेरा कार्ट ({count})</h2></div>
+              <div>
+                <small>आपकी खरीदारी</small>
+                <h2>मेरा कार्ट ({count})</h2>
+              </div>
               <button onClick={() => {setOpen(false);setDone(null);}}>✕</button>
             </div>
 
@@ -279,7 +361,9 @@ export default function Store() {
                 <h3>ऑर्डर #{done.id}</h3>
                 <p>कुल {inr(done.total)}।</p>
                 <p>{done.pay === 'COD' ? 'Cash on Delivery चुना गया है।' : 'पेमेंट सफल हुआ।'}</p>
-                <button onClick={() => {setDone(null);setOpen(false);}}>खरीदारी जारी रखें</button>
+                <button onClick={() => {setDone(null);setOpen(false);}}>
+                  खरीदारी जारी रखें
+                </button>
               </div>
             ) : (
               <>
@@ -287,34 +371,75 @@ export default function Store() {
                   {lines.length ? lines.map(({p,n}) => (
                     <div className="qs-cart-line" key={p.id}>
                       <div className="qs-cart-emoji">{p.emoji || '🛒'}</div>
-                      <div className="qs-cart-name"><b>{p.name}</b><small>{inr(p.price)} · {p.unit}</small></div>
+                      <div className="qs-cart-name">
+                        <b>{p.name}</b>
+                        <small>{inr(p.price)} · {p.unit}</small>
+                      </div>
                       <div className="qs-quantity">
                         <button onClick={() => change(p.id,-1)}>−</button>
                         <b>{n}</b>
                         <button onClick={() => change(p.id,1)}>+</button>
                       </div>
                     </div>
-                  )) : <div className="qs-empty"><span>🛒</span><h3>कार्ट खाली है</h3><p>अपनी पसंद का सामान जोड़ें।</p></div>}
+                  )) : (
+                    <div className="qs-empty">
+                      <span>🛒</span>
+                      <h3>कार्ट खाली है</h3>
+                      <p>अपनी पसंद का सामान जोड़ें।</p>
+                    </div>
+                  )}
                 </div>
 
                 {count > 0 && (
                   <div className="qs-checkout">
                     <h3>डिलीवरी की जानकारी</h3>
+
                     <div className="qs-bill">
                       <div><span>सामान का कुल</span><b>{inr(subtotal)}</b></div>
                       <div><span>डिलीवरी शुल्क</span><b>{shipping ? inr(shipping) : 'फ्री'}</b></div>
                       <div className="qs-grand"><span>कुल भुगतान</span><b>{inr(total)}</b></div>
                     </div>
-                    <input placeholder="आपका नाम" value={f.name} onChange={setField('name')}/>
-                    <input placeholder="10 अंकों का मोबाइल नंबर" inputMode="numeric" maxLength={10} value={f.phone} onChange={setField('phone')}/>
-                    <input placeholder="6 अंकों का पिनकोड" inputMode="numeric" maxLength={6} value={f.pincode} onChange={setField('pincode')}/>
-                    <textarea rows={2} placeholder="पूरा डिलीवरी पता" value={f.address} onChange={setField('address')}/>
-                    <label className="qs-payment"><input type="radio" checked={pay === 'COD'} onChange={() => setPay('COD')}/> Cash on Delivery</label>
-                    <label className="qs-payment"><input type="radio" checked={pay === 'ONLINE'} onChange={() => setPay('ONLINE')}/> ऑनलाइन पेमेंट (UPI / कार्ड)</label>
-                    {err && <p className="qs-error">{err}</p>}
-                    <button className="qs-place-order" disabled={busy || !count} onClick={placeOrder}>
-                      {busy ? 'कृपया इंतज़ार करें...' : `ऑर्डर करें · ${inr(total)}`}
-                    </button>
+
+                    {!session ? (
+                      <div style={{padding:16,background:'#f0fdf4',borderRadius:12}}>
+                        <h3>Order करने के लिए Account जरूरी है</h3>
+                        <p>New Customer अपना Account बनाएँ। पुराने Customer Email और Password से Login करें।</p>
+                        <button
+                          className="qs-place-order"
+                          onClick={() => router.push('/account?next=checkout')}
+                        >
+                          Login / Create Account
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <input placeholder="आपका नाम" value={f.name} onChange={setField('name')}/>
+                        <input placeholder="10 अंकों का मोबाइल नंबर" inputMode="numeric" maxLength={10} value={f.phone} onChange={setField('phone')}/>
+                        <input placeholder="6 अंकों का पिनकोड" inputMode="numeric" maxLength={6} value={f.pincode} onChange={setField('pincode')}/>
+                        <textarea rows={2} placeholder="पूरा डिलीवरी पता" value={f.address} onChange={setField('address')}/>
+
+                        <label className="qs-payment">
+                          <input type="radio" checked={pay === 'COD'} onChange={() => setPay('COD')}/>
+                          Cash on Delivery
+                        </label>
+
+                        <label className="qs-payment">
+                          <input type="radio" checked={pay === 'ONLINE'} onChange={() => setPay('ONLINE')}/>
+                          ऑनलाइन पेमेंट (UPI / कार्ड)
+                        </label>
+
+                        {err && <p className="qs-error">{err}</p>}
+
+                        <button
+                          className="qs-place-order"
+                          disabled={busy || !count}
+                          onClick={placeOrder}
+                        >
+                          {busy ? 'कृपया इंतज़ार करें...' : `ऑर्डर करें · ${inr(total)}`}
+                        </button>
+                      </>
+                    )}
+
                     <small className="qs-safe">🔒 आपका ऑर्डर सुरक्षित रूप से प्रोसेस होगा।</small>
                   </div>
                 )}
