@@ -1,7 +1,8 @@
+
 'use client';
 
 import { useState } from 'react';
-import { supabaseBrowser } from '@/lib/supabase-browser';
+import { supabaseBrowser } from '../../lib/supabase-browser';
 
 export default function AccountPage() {
   const [mode, setMode] = useState('login');
@@ -12,11 +13,10 @@ export default function AccountPage() {
     password: '',
     otp: ''
   });
-
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
   const [user, setUser] = useState(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
 
   function change(key, value) {
     setForm(old => ({ ...old, [key]: value }));
@@ -35,25 +35,24 @@ export default function AccountPage() {
         body: JSON.stringify(form)
       });
 
-      const data = await response.json();
+      const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || 'Signup नहीं हुआ।');
+        throw new Error(result.error || 'Account नहीं बन पाया।');
       }
 
-      const { data: loginData, error: loginError } =
+      const { data, error } =
         await supabaseBrowser.auth.signInWithPassword({
           email: form.email.trim().toLowerCase(),
           password: form.password
         });
 
-      if (loginError) throw loginError;
+      if (error) throw error;
 
-      setUser(loginData.user);
-      setMessage('आपका Account बन गया और Login सफल है।');
-
-    } catch (e) {
-      setError(e.message);
+      setUser(data.user);
+      setMessage('आपका Account सफलतापूर्वक बन गया!');
+    } catch (err) {
+      setError(err.message || 'कुछ गलत हुआ।');
     } finally {
       setLoading(false);
     }
@@ -75,17 +74,24 @@ export default function AccountPage() {
       if (error) throw error;
 
       setUser(data.user);
-      setMessage('Login सफल हुआ।');
-
-    } catch (e) {
-      setError(e.message);
+      setMessage('Login सफल हुआ!');
+    } catch (err) {
+      setError(err.message || 'Login नहीं हो पाया।');
     } finally {
       setLoading(false);
     }
   }
 
   async function logout() {
-    await supabaseBrowser.auth.signOut();
+    setLoading(true);
+    const { error } = await supabaseBrowser.auth.signOut();
+    setLoading(false);
+
+    if (error) {
+      setError(error.message);
+      return;
+    }
+
     setUser(null);
     setMessage('आप Logout हो गए हैं।');
   }
@@ -96,25 +102,30 @@ export default function AccountPage() {
         <a href="/" style={styles.back}>← Back to Quick Store</a>
 
         <div style={styles.logo}>Q</div>
-        <h1>Quick Store</h1>
-        <p style={styles.sub}>Customer Account</p>
+        <h1 style={styles.heading}>Quick Store</h1>
+        <p style={styles.subtitle}>Your Customer Account</p>
 
         {user ? (
-          <>
+          <div>
             <div style={styles.success}>
               <h2>Welcome!</h2>
               <p>{user.email}</p>
-              <p>आपका Customer Account Login है।</p>
+              <p>Your account is active.</p>
             </div>
 
-            <button style={styles.button} onClick={logout}>
-              Logout
+            <button
+              style={styles.button}
+              onClick={logout}
+              disabled={loading}
+            >
+              {loading ? 'Please wait...' : 'Logout'}
             </button>
-          </>
+          </div>
         ) : (
           <>
             <div style={styles.tabs}>
               <button
+                type="button"
                 style={mode === 'login' ? styles.activeTab : styles.tab}
                 onClick={() => {
                   setMode('login');
@@ -126,6 +137,7 @@ export default function AccountPage() {
               </button>
 
               <button
+                type="button"
                 style={mode === 'signup' ? styles.activeTab : styles.tab}
                 onClick={() => {
                   setMode('signup');
@@ -173,7 +185,7 @@ export default function AccountPage() {
                   />
 
                   <p style={styles.note}>
-                    पहले Admin से WhatsApp OTP प्राप्त करें।
+                    Get your OTP from Quick Store Admin on WhatsApp.
                   </p>
                 </>
               )}
@@ -191,16 +203,20 @@ export default function AccountPage() {
                 style={styles.input}
                 type="password"
                 placeholder="Password (Minimum 8 characters)"
+                minLength={8}
                 value={form.password}
                 onChange={e => change('password', e.target.value)}
-                minLength={8}
                 required
               />
 
               {error && <p style={styles.error}>{error}</p>}
               {message && <p style={styles.success}>{message}</p>}
 
-              <button style={styles.button} disabled={loading}>
+              <button
+                style={styles.button}
+                disabled={loading}
+                type="submit"
+              >
                 {loading
                   ? 'Please wait...'
                   : mode === 'signup'
@@ -220,7 +236,8 @@ const styles = {
     minHeight: '100vh',
     background: '#f1f6f1',
     padding: '25px 15px',
-    fontFamily: 'Arial, sans-serif'
+    fontFamily: 'Arial, sans-serif',
+    boxSizing: 'border-box'
   },
   card: {
     maxWidth: 420,
@@ -228,7 +245,8 @@ const styles = {
     background: '#fff',
     padding: 25,
     borderRadius: 18,
-    boxShadow: '0 8px 35px #173b2915'
+    boxShadow: '0 8px 35px #173b2915',
+    boxSizing: 'border-box'
   },
   back: {
     color: '#168653',
@@ -247,15 +265,28 @@ const styles = {
     fontSize: 30,
     fontWeight: 900
   },
-  h1: { textAlign: 'center' },
-  sub: { textAlign: 'center', color: '#718078', marginBottom: 25 },
-  tabs: { display: 'flex', gap: 8, marginBottom: 20 },
+  heading: {
+    textAlign: 'center',
+    marginBottom: 5,
+    color: '#183b2a'
+  },
+  subtitle: {
+    textAlign: 'center',
+    color: '#718078',
+    marginBottom: 25
+  },
+  tabs: {
+    display: 'flex',
+    gap: 8,
+    marginBottom: 20
+  },
   tab: {
     flex: 1,
     padding: 12,
     border: '1px solid #ddd',
     borderRadius: 9,
-    background: '#fff'
+    background: '#fff',
+    cursor: 'pointer'
   },
   activeTab: {
     flex: 1,
@@ -264,7 +295,8 @@ const styles = {
     borderRadius: 9,
     background: '#168653',
     color: '#fff',
-    fontWeight: 700
+    fontWeight: 700,
+    cursor: 'pointer'
   },
   input: {
     display: 'block',
@@ -276,7 +308,10 @@ const styles = {
     borderRadius: 9,
     fontSize: 15
   },
-  note: { fontSize: 12, color: '#68766d' },
+  note: {
+    fontSize: 12,
+    color: '#68766d'
+  },
   button: {
     width: '100%',
     padding: 14,
@@ -286,9 +321,16 @@ const styles = {
     background: '#168653',
     color: '#fff',
     fontWeight: 800,
-    fontSize: 15
+    fontSize: 15,
+    cursor: 'pointer'
   },
-  error: { color: '#c0392b', fontSize: 13 },
+  error: {
+    color: '#c0392b',
+    fontSize: 13,
+    padding: 10,
+    background: '#fff0ef',
+    borderRadius: 8
+  },
   success: {
     background: '#eff9ef',
     color: '#168653',
