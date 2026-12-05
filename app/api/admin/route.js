@@ -23,7 +23,7 @@ export async function GET(req) {
     const s = db();
 
     const [orders, partners, products] = await Promise.all([
-      s.from('orders').select('*').order('created_at', { ascending: false }),
+      s.from('store_orders').select('*').order('created_at', { ascending: false }),
       s.from('delivery_partners').select('id,full_name,phone,is_active').order('created_at', { ascending: false }),
       s.from('products').select('*').order('id', { ascending: false })
     ]);
@@ -74,10 +74,12 @@ export async function POST(req) {
         .eq('id', b.id);
 
     } else if (b.action === 'assign') {
-      result = await s.from('orders').update({
-        partner_id: b.partner_id || null,
-        assigned_at: b.partner_id ? new Date().toISOString() : null
-      }).eq('id', b.id);
+      result = await s.from('store_orders')
+        .update({
+          partner_id: b.partner_id || null,
+          assigned_at: b.partner_id ? new Date().toISOString() : null
+        })
+        .eq('id', b.id);
 
     } else if (b.action === 'status') {
       const allowed = [
@@ -92,14 +94,16 @@ export async function POST(req) {
         return bad('ऑर्डर Delivered करने के लिए ग्राहक का OTP जरूरी है।');
       }
 
-      result = await s.from('orders')
+      result = await s.from('store_orders')
         .update({ status: b.status })
         .eq('id', b.id);
 
     } else if (b.action === 'add') {
       const p = b.product || {};
 
-      if (!String(p.name || '').trim() || !Number.isFinite(Number(p.price)) || Number(p.price) < 0) {
+      if (!String(p.name || '').trim() ||
+          !Number.isFinite(Number(p.price)) ||
+          Number(p.price) < 0) {
         return bad('प्रोडक्ट का नाम और सही कीमत भरें।');
       }
 
@@ -117,7 +121,9 @@ export async function POST(req) {
 
       if (b.fields && Object.hasOwn(b.fields, 'price')) {
         const price = Number(b.fields.price);
-        if (!Number.isFinite(price) || price < 0) return bad('कीमत सही नहीं है।');
+        if (!Number.isFinite(price) || price < 0) {
+          return bad('कीमत सही नहीं है।');
+        }
         fields.price = price;
       }
 
@@ -125,12 +131,18 @@ export async function POST(req) {
         fields.in_stock = Boolean(b.fields.in_stock);
       }
 
-      if (!Object.keys(fields).length) return bad('बदलने के लिए डेटा नहीं मिला।');
+      if (!Object.keys(fields).length) {
+        return bad('बदलने के लिए डेटा नहीं मिला।');
+      }
 
-      result = await s.from('products').update(fields).eq('id', b.id);
+      result = await s.from('products')
+        .update(fields)
+        .eq('id', b.id);
 
     } else if (b.action === 'delete') {
-      result = await s.from('products').delete().eq('id', b.id);
+      result = await s.from('products')
+        .delete()
+        .eq('id', b.id);
 
     } else {
       return bad('यह Admin action उपलब्ध नहीं है।');
