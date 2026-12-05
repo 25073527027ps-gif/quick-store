@@ -1,9 +1,10 @@
-
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/supabase';
 import { checkPin } from '@/lib/pin';
 
 export const dynamic = 'force-dynamic';
+
+const MAX_OTP_ATTEMPTS = 5;
 
 const bad = (message, status = 400) =>
   NextResponse.json({ error: message }, { status });
@@ -50,7 +51,7 @@ export async function POST(req) {
       }
 
       const { data: order, error: oe } = await s.from('orders')
-        .select('id,delivery_otp,delivery_otp_verified,status')
+        .select('id,delivery_otp,delivery_otp_verified,delivery_otp_attempts,status')
         .eq('id', id)
         .eq('partner_id', p.id)
         .maybeSingle();
@@ -63,8 +64,32 @@ export async function POST(req) {
       if (order.delivery_otp_verified) {
         return bad('यह OTP पहले ही इस्तेमाल हो चुका है।');
       }
+
+      const used = Number(order.delivery_otp_attempts || 0);
+      if (used >= MAX_OTP_ATTEMPTS) {
+        return bad('गलत कोशिशें बहुत हो गईं। यह ऑर्डर लॉक है, एडमिन से संपर्क करें।', 429);
+      }
+
+      // पहले कोशिश गिनें (एक साथ कई रिक्वेस्ट आने पर भी सिर्फ़ एक आगे बढ़ेगी)
+      const { data: counted, error: ce } = await s.from('orders')
+        .update({ delivery_otp_attempts: used + 1 })
+        .eq('id', id)
+        .eq('partner_id', p.id)
+        .eq('delivery_otp_attempts', used)
+        .select('id')
+        .maybeSingle();
+
+      if (ce) throw ce;
+      if (!counted) return bad('दोबारा कोशिश करें।', 429);
+
       if (!order.delivery_otp || String(order.delivery_otp) !== String(otp)) {
-        return bad('ग्राहक का OTP गलत है।');
+        const left = MAX_OTP_ATTEMPTS - (used + 1);
+        return bad(
+          left > 0
+            ? `ग्राहक का OTP गलत है। ${left} कोशिशें बाकी हैं।`
+            : 'ग्राहक का OTP गलत है। ऑर्डर अब लॉक है, एडमिन से संपर्क करें।',
+          400
+        );
       }
 
       const { data, error } = await s.from('orders')
@@ -99,6 +124,7 @@ export async function POST(req) {
     });
 
   } catch (error) {
-    return bad(error.message || 'Server error', 500);
+    console.error('Delivery API error:', error);
+    return bad('कुछ गड़बड़ हुई। दोबारा कोशिश करें।', 500);
   }
 }
