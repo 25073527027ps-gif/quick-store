@@ -1,164 +1,115 @@
+
 'use client';
 
 import { useState } from 'react';
 
 export default function PhoneOtpAdmin() {
-  const [key, setKey] = useState('');
-  const [phone, setPhone] = useState('');
-  const [name, setName] = useState('');
-  const [otp, setOtp] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
-  const [error, setError] = useState('');
+  const [password, setPassword] = useState('');
+  const [requests, setRequests] = useState([]);
+  const [result, setResult] = useState(null);
+  const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
-  async function generate() {
-    setError('');
-    setOtp('');
-    setWhatsapp('');
+  async function loadRequests() {
     setLoading(true);
+    setMessage('');
+    setResult(null);
 
     try {
-      const r = await fetch('/api/phone-otp', {
+      const res = await fetch('/api/phone-otp', {
+        headers: { 'x-admin-key': password },
+        cache: 'no-store'
+      });
+      const data = await res.json();
+
+      if (!res.ok) throw new Error(data.error || 'Could not load requests');
+
+      setRequests(data.requests || []);
+      setMessage(`${data.requests?.length || 0} pending requests found.`);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function generateOtp(requestId) {
+    setLoading(true);
+    setMessage('');
+    setResult(null);
+
+    try {
+      const res = await fetch('/api/phone-otp', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-admin-key': key
+          'x-admin-key': password
         },
-        body: JSON.stringify({ phone, name })
+        body: JSON.stringify({ requestId })
       });
 
-      const data = await r.json();
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'OTP generation failed');
 
-      if (!r.ok) throw new Error(data.error || 'OTP नहीं बना।');
-
-      setOtp(data.otp);
-      setWhatsapp(data.whatsappUrl);
-
-    } catch (e) {
-      setError(e.message);
+      setResult(data);
+      setRequests(old => old.filter(item => item.id !== requestId));
+      setMessage('OTP generated successfully. Open WhatsApp and send it.');
+    } catch (error) {
+      setMessage(error.message);
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <main style={styles.page}>
-      <section style={styles.card}>
-        <a href="/admin" style={{ color: '#168653' }}>← Admin</a>
+    <main style={{ maxWidth: 700, margin: '30px auto', padding: 20, color: '#172033' }}>
+      <h1>Customer WhatsApp Verification</h1>
+      <p>Enter your Admin Password to view customer requests.</p>
 
-        <h1>Quick Store</h1>
-        <h2>Customer WhatsApp OTP</h2>
+      <input
+        type="password"
+        placeholder="Admin Password"
+        value={password}
+        onChange={e => setPassword(e.target.value)}
+        style={{ width: '100%', padding: 13, marginBottom: 12 }}
+      />
 
-        <input
-          style={styles.input}
-          type="password"
-          placeholder="Admin Password"
-          value={key}
-          onChange={e => setKey(e.target.value)}
-        />
+      <button onClick={loadRequests} disabled={loading || !password}
+        style={{ padding: 13, cursor: 'pointer' }}>
+        {loading ? 'Please wait...' : 'Load Customer Requests'}
+      </button>
 
-        <input
-          style={styles.input}
-          placeholder="Customer Name"
-          value={name}
-          onChange={e => setName(e.target.value)}
-        />
+      {message && <p>{message}</p>}
 
-        <input
-          style={styles.input}
-          placeholder="10 Digit Mobile Number"
-          inputMode="numeric"
-          maxLength={10}
-          value={phone}
-          onChange={e =>
-            setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))
-          }
-        />
+      {result && (
+        <section style={{ padding: 18, marginTop: 20, border: '1px solid #16a34a', borderRadius: 12 }}>
+          <h2>OTP Ready</h2>
+          <p>Customer: {result.customerName}</p>
+          <p>WhatsApp: {result.phone}</p>
+          <h1 style={{ letterSpacing: 5 }}>{result.otp}</h1>
+          <a href={result.whatsappUrl} target="_blank" rel="noreferrer"
+            style={{ display: 'inline-block', padding: 13, background: '#16a34a', color: 'white', borderRadius: 8, textDecoration: 'none' }}>
+            Open WhatsApp to Send OTP
+          </a>
+        </section>
+      )}
 
-        <button
-          style={styles.button}
-          disabled={loading || !key || phone.length !== 10}
-          onClick={generate}
-        >
-          {loading ? 'Generating...' : 'Generate OTP'}
-        </button>
+      <h2 style={{ marginTop: 28 }}>Pending Customer Requests</h2>
 
-        {error && <p style={{ color: 'red' }}>{error}</p>}
+      {requests.map(item => (
+        <section key={item.id}
+          style={{ border: '1px solid #ddd', padding: 16, borderRadius: 12, marginTop: 12 }}>
+          <h3>{item.customer_name}</h3>
+          <p>WhatsApp: {item.phone}</p>
+          <p>Requested: {new Date(item.created_at).toLocaleString()}</p>
+          <button onClick={() => generateOtp(item.id)} disabled={loading}
+            style={{ padding: 12, cursor: 'pointer' }}>
+            Generate OTP & Prepare WhatsApp
+          </button>
+        </section>
+      ))}
 
-        {otp && (
-          <div style={styles.result}>
-            <p>Customer Verification OTP</p>
-            <h1>{otp}</h1>
-            <p>यह OTP 10 मिनट में Expire होगा।</p>
-
-            <a
-              href={whatsapp}
-              target="_blank"
-              rel="noreferrer"
-              style={styles.whatsapp}
-            >
-              Open WhatsApp & Send OTP
-            </a>
-
-            <p style={styles.note}>
-              WhatsApp खुलेगा। आपको खुद Send बटन दबाना होगा।
-            </p>
-          </div>
-        )}
-      </section>
+      {!requests.length && <p>No pending requests loaded.</p>}
     </main>
   );
 }
-
-const styles = {
-  page: {
-    minHeight: '100vh',
-    background: '#f1f6f1',
-    padding: 20,
-    fontFamily: 'Arial, sans-serif'
-  },
-  card: {
-    maxWidth: 440,
-    margin: '35px auto',
-    background: '#fff',
-    padding: 25,
-    borderRadius: 16,
-    boxShadow: '0 5px 25px #0001'
-  },
-  input: {
-    width: '100%',
-    boxSizing: 'border-box',
-    padding: 13,
-    margin: '10px 0',
-    border: '1px solid #ddd',
-    borderRadius: 9,
-    fontSize: 15
-  },
-  button: {
-    width: '100%',
-    padding: 14,
-    marginTop: 10,
-    background: '#168653',
-    color: '#fff',
-    border: 0,
-    borderRadius: 9,
-    fontWeight: 800
-  },
-  result: {
-    textAlign: 'center',
-    background: '#eff9ef',
-    padding: 20,
-    borderRadius: 12,
-    marginTop: 22
-  },
-  whatsapp: {
-    display: 'block',
-    background: '#168653',
-    color: '#fff',
-    textDecoration: 'none',
-    padding: 13,
-    borderRadius: 9,
-    fontWeight: 700
-  },
-  note: { fontSize: 12, color: '#65736b', marginTop: 12 }
-};
