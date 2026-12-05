@@ -51,22 +51,43 @@ export async function POST(req) {
     let result;
     let generatedPin = null;
 
-    if (b.action === 'addPartner') {
-      const name = String(b.name || '').trim();
-      const phone = String(b.phone || '').trim();
+    if (b.action === 'addPartner' || b.action === 'resetPartnerPin') {
+      const isReset = b.action === 'resetPartnerPin';
 
-      if (!name || !/^[6-9]\d{9}$/.test(phone)) {
-        return bad('नाम और सही 10 अंकों का मोबाइल भरें।');
+      if (isReset && !b.id) return bad('पार्टनर ID जरूरी है।');
+
+      let name = String(b.name || '').trim();
+      let phone = String(b.phone || '').trim();
+
+      if (isReset) {
+        const partner = await s.from('delivery_partners')
+          .select('id')
+          .eq('id', b.id)
+          .maybeSingle();
+
+        if (partner.error) throw partner.error;
+        if (!partner.data) return bad('पार्टनर नहीं मिला।', 404);
+      } else {
+        if (!name || !/^[6-9]\d{9}$/.test(phone)) {
+          return bad('नाम और सही 10 अंकों का मोबाइल भरें।');
+        }
       }
 
       generatedPin = String(randomInt(100000, 1000000));
+      const values = { pin_hash: hashPin(generatedPin) };
 
-      result = await s.from('delivery_partners').insert({
-        full_name: name,
-        phone,
-        pin_hash: hashPin(generatedPin),
-        is_active: true
-      });
+      if (isReset) {
+        result = await s.from('delivery_partners')
+          .update(values)
+          .eq('id', b.id);
+      } else {
+        result = await s.from('delivery_partners').insert({
+          full_name: name,
+          phone,
+          ...values,
+          is_active: true
+        });
+      }
 
     } else if (b.action === 'partnerActive') {
       result = await s.from('delivery_partners')
@@ -135,14 +156,10 @@ export async function POST(req) {
         return bad('बदलने के लिए डेटा नहीं मिला।');
       }
 
-      result = await s.from('products')
-        .update(fields)
-        .eq('id', b.id);
+      result = await s.from('products').update(fields).eq('id', b.id);
 
     } else if (b.action === 'delete') {
-      result = await s.from('products')
-        .delete()
-        .eq('id', b.id);
+      result = await s.from('products').delete().eq('id', b.id);
 
     } else {
       return bad('यह Admin action उपलब्ध नहीं है।');
