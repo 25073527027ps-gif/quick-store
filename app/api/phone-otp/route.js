@@ -1,66 +1,105 @@
+
 import { NextResponse } from 'next/server';
-import { randomInt, randomBytes, scryptSync } from 'crypto';
 import { db } from '@/lib/supabase';
+import { randomInt, randomBytes, scryptSync } from 'crypto';
 
 export const dynamic = 'force-dynamic';
 
-const bad = (message, status = 400) =>
-  NextResponse.json({ error: message }, { status });
-
-function hashOtp(otp) {
-  const salt = randomBytes(16).toString('hex');
-  const hash = scryptSync(otp, salt, 64).toString('hex');
-  return `${salt}:${hash}`;
+function isAdmin(request) {
+  const key = request.headers.get('x-admin-key');
+  return !!process.env.ADMIN_PASSWORD &&
+    key === process.env.ADMIN_PASSWORD;
 }
 
-export async function POST(req) {
+export async function GET(request) {
+  if (!isAdmin(request)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
-    const adminKey = req.headers.get('x-admin-key');
-
-    if (
-      !process.env.ADMIN_PASSWORD ||
-      adminKey !== process.env.ADMIN_PASSWORD
-    ) {
-      return bad('गलत Admin Password', 401);
-    }
-
-    const { phone, name } = await req.json();
-
-    if (!/^[6-9]\d{9}$/.test(String(phone || ''))) {
-      return bad('सही 10 अंकों का मोबाइल नंबर डालें।');
-    }
-
-    const otp = String(randomInt(100000, 1000000));
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-    const s = db();
-
-    const { error } = await s
+    const { data, error } = await db()
       .from('phone_verification_requests')
-      .insert({
-        phone: String(phone),
-        otp_code: hashOtp(otp),
-        expires_at: expiresAt,
-        attempts: 0
-      });
+      .select('id, customer_name, phone, created_at, request_status')
+      .eq('request_status', 'pending')
+      .order('created_at', { ascending: false });
 
     if (error) throw error;
 
-    const message =
-      `Quick Store verification OTP: ${otp}. ` +
-      `This OTP expires in 10 minutes. Do not share it with anyone else.`;
+    return NextResponse.json({ requests: data || [] });
+  } catch (error) {
+    console.error(error);
+    return NextResponse.json(
+      { error: 'Could not load requests.' },
+      { status: 500 }
+    );
+  }
+}
 
+export async function POST(request) {
+  if (!isAdmin(request)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const { requestId } = await request.json();
+
+    if (!requestId) {
+      return NextResponse.json(
+        { error: 'Request ID is required.' },
+        { status: 400 }
+      );
+    }
+
+    const supabase = db();
+
+    const { data: customer, error: findError } = await supabase
+      .from('phone_verification_requests')
+      .select('*')
+      .eq('id', requestId)
+      .eq('request_status', 'pending')
+      .maybeSingle();
+
+    if (findError) throw findError;
+
+    if (!customer) {
+      return NextResponse.json(
+        { error: 'Request not found or already processed.' },
+        { status: 404 }
+      );
+    }
+
+    const otp = String(randomInt(100000, 1000000));
+    const salt = randomBytes(16).toString('hex');
+    const hash = scryptSync(otp, salt, 64).toString('hex');
+
+    const { error: updateError } = await supabase
+      .from('phone_verification_requests')
+      .update({
+        otp_code: `${salt}:${hash}`,
+        expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+        attempts: 0,
+        request_status: 'approved'
+      })
+      .eq('id', requestId);
+
+    if (updateError) throw updateError;
+
+    const message = `Hello ${customer.customer_name}, your Quick Store verification OTP is ${otp}. It is valid for 10 minutes.`;
     const whatsappUrl =
-      `https://wa.me/91${phone}?text=${encodeURIComponent(message)}`;
+      `https://wa.me/91${customer.phone}?text=${encodeURIComponent(message)}`;
 
     return NextResponse.json({
       success: true,
       otp,
       whatsappUrl,
-      expiresAt
+      customerName: customer.customer_name,
+      phone: customer.phone
     });
-
   } catch (error) {
-    return bad(error.message || 'OTP नहीं बन पाया।', 500);
+    console.error(error);
+    return NextResponse.json(
+      { error: 'Could not generate OTP.' },
+      { status: 500 }
+    );
   }
 }
