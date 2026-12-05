@@ -1,19 +1,106 @@
-import { NextResponse } from 'next/server';
-import { db } from '@/lib/supabase';
-import { checkPin } from '@/lib/pin';
-export const dynamic = 'force-dynamic';
-export async function POST(req) {
-  const { phone, pin, action, id } = await req.json();
-  const s = db();
-  const { data: p } = await s.from('delivery_partners').select('id,full_name,pin_hash,is_active').eq('phone', String(phone || '')).maybeSingle();
-  if (!p || !p.is_active || !checkPin(pin, p.pin_hash)) return NextResponse.json({ error: 'फ़ोन नंबर या PIN गलत है।' }, { status: 401 });
-  if (action === 'out' || action === 'delivered') {
-    const fields = action === 'out' ? { status: 'out for delivery' } : { status: 'delivered', delivered_at: new Date().toISOString() };
-    const { error } = await s.from('orders').update(fields).eq('id', id).eq('partner_id', p.id).in('status', ['new', 'confirmed', 'out for delivery']);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+'use client';
+
+import { useState } from 'react';
+
+export default function DeliveryPage() {
+  const [phone, setPhone] = useState('');
+  const [pin, setPin] = useState('');
+  const [orders, setOrders] = useState([]);
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [loggedIn, setLoggedIn] = useState(false);
+
+  async function request(action = 'login', id = null) {
+    setLoading(true);
+    setError('');
+
+    try {
+      const res = await fetch('/api/delivery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, pin, action, id }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) throw new Error(data.error || 'कुछ गलत हुआ');
+
+      setName(data.name || name);
+      setOrders(data.orders || []);
+      setLoggedIn(true);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
   }
-  const { data: orders } = await s.from('orders')
-    .select('id,name,phone,address,pincode,items,total,payment,payment_status,status')
-    .eq('partner_id', p.id).in('status', ['new', 'confirmed', 'out for delivery']).order('id');
-  return NextResponse.json({ name: p.full_name, orders: orders || [] });
+
+  if (!loggedIn) {
+    return (
+      <main style={styles.page}>
+        <section style={styles.card}>
+          <h1>Quick Store</h1>
+          <h2>Delivery Partner Login</h2>
+          <input style={styles.input} placeholder="10 digit mobile number"
+            value={phone} onChange={e => setPhone(e.target.value)} />
+          <input style={styles.input} placeholder="6 digit PIN" type="password"
+            value={pin} onChange={e => setPin(e.target.value)} />
+          {error && <p style={styles.error}>{error}</p>}
+          <button style={styles.button} disabled={loading}
+            onClick={() => request('login')}>
+            {loading ? 'Please wait...' : 'Login'}
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main style={styles.page}>
+      <section style={styles.card}>
+        <h1>Quick Store Delivery</h1>
+        <h2>Welcome, {name}</h2>
+        <button style={styles.button} onClick={() => request('login')} disabled={loading}>
+          Refresh Orders
+        </button>
+        {error && <p style={styles.error}>{error}</p>}
+        {orders.length === 0 && <p>अभी कोई ऑर्डर नहीं है।</p>}
+        {orders.map(order => (
+          <article key={order.id} style={styles.order}>
+            <h3>Order #{order.id}</h3>
+            <p><b>Customer:</b> {order.name}</p>
+            <p><b>Phone:</b> {order.phone}</p>
+            <p><b>Address:</b> {order.address}, {order.pincode}</p>
+            <p><b>Total:</b> ₹{order.total}</p>
+            <p><b>Payment:</b> {order.payment} ({order.payment_status})</p>
+            <p><b>Status:</b> {order.status}</p>
+            {order.status !== 'out for delivery' && (
+              <button style={styles.button} disabled={loading}
+                onClick={() => request('out', order.id)}>
+                Out for Delivery
+              </button>
+            )}
+            <button style={styles.button} disabled={loading}
+              onClick={() => request('delivered', order.id)}>
+              Mark Delivered
+            </button>
+          </article>
+        ))}
+        <button style={styles.logout} onClick={() => setLoggedIn(false)}>
+          Logout
+        </button>
+      </section>
+    </main>
+  );
 }
+
+const styles = {
+  page: { minHeight: '100vh', background: '#f3f4f6', padding: 20, fontFamily: 'Arial, sans-serif' },
+  card: { maxWidth: 600, margin: '30px auto', background: 'white', padding: 22, borderRadius: 14, boxShadow: '0 2px 12px #0001' },
+  input: { display: 'block', width: '100%', boxSizing: 'border-box', padding: 14, margin: '12px 0', border: '1px solid #ccc', borderRadius: 8, fontSize: 16 },
+  button: { background: '#087443', color: 'white', border: 0, padding: '12px 16px', borderRadius: 8, margin: '8px 6px 8px 0', fontSize: 15 },
+  logout: { background: '#555', color: 'white', border: 0, padding: 12, borderRadius: 8, marginTop: 15 },
+  order: { border: '1px solid #ddd', padding: 14, borderRadius: 10, marginTop: 18 },
+  error: { color: 'red' },
+};
