@@ -1,4 +1,3 @@
-
 'use client';
 
 import { useEffect } from 'react';
@@ -26,7 +25,8 @@ export default function Error({ error, reset }) {
         borderRadius: 16
       }}>
         <h1>Quick Store Error</h1>
-        <p>असली गलती का मैसेज:</p>
+        <p>Actual error message:</p>
+
         <pre style={{
           whiteSpace: 'pre-wrap',
           overflowWrap: 'anywhere',
@@ -36,7 +36,9 @@ export default function Error({ error, reset }) {
         }}>
           {error?.message || 'Unknown client error'}
         </pre>
+
         {error?.digest && <p>Error ID: {error.digest}</p>}
+
         <button onClick={() => reset()} style={{ padding: 12 }}>
           Try Again
         </button>
